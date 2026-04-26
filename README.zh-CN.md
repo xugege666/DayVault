@@ -39,6 +39,29 @@ Debug APK：
 app/build/outputs/apk/debug/app-debug.apk
 ```
 
+Release APK：
+
+先创建本机 `keystore.properties` 文件。该文件已被 Git 忽略：
+
+```properties
+STORE_FILE=.keys/dayvault-release.jks
+STORE_PASSWORD=your-store-password
+KEY_ALIAS=dayvault
+KEY_PASSWORD=your-key-password
+```
+
+然后构建：
+
+```powershell
+.\gradlew.bat :app:assembleRelease
+```
+
+签名后的发行版 APK 输出位置：
+
+```text
+app/build/outputs/apk/release/app-release.apk
+```
+
 ## 测试
 
 ```powershell

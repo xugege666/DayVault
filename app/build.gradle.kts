@@ -1,3 +1,5 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
@@ -5,6 +7,19 @@ plugins {
     id("org.jetbrains.kotlin.plugin.serialization")
     id("com.google.devtools.ksp")
 }
+
+val releaseKeystoreProperties = Properties().apply {
+    val propertiesFile = rootProject.file("keystore.properties")
+    if (propertiesFile.exists()) {
+        propertiesFile.inputStream().use(::load)
+    }
+}
+
+fun releaseSigningProperty(name: String): String? =
+    releaseKeystoreProperties.getProperty(name)
+        ?: System.getenv("DAYVAULT_${name.uppercase()}")
+
+val releaseStoreFile = releaseSigningProperty("STORE_FILE")
 
 android {
     namespace = "com.dayvault"
@@ -20,9 +35,23 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
+    signingConfigs {
+        create("release") {
+            releaseStoreFile?.let {
+                storeFile = rootProject.file(it)
+            }
+            storePassword = releaseSigningProperty("STORE_PASSWORD")
+            keyAlias = releaseSigningProperty("KEY_ALIAS")
+            keyPassword = releaseSigningProperty("KEY_PASSWORD")
+        }
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = false
+            if (releaseStoreFile != null) {
+                signingConfig = signingConfigs.getByName("release")
+            }
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"

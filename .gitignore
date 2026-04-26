@@ -13,3 +13,5 @@ app/build/
 *.keystore
 *.log
 secrets.properties
+keystore.properties
+*.idsig

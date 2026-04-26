@@ -39,6 +39,29 @@ Debug APK:
 app/build/outputs/apk/debug/app-debug.apk
 ```
 
+Release APK:
+
+Create a local `keystore.properties` file, which is ignored by Git:
+
+```properties
+STORE_FILE=.keys/dayvault-release.jks
+STORE_PASSWORD=your-store-password
+KEY_ALIAS=dayvault
+KEY_PASSWORD=your-key-password
+```
+
+Then build:
+
+```powershell
+.\gradlew.bat :app:assembleRelease
+```
+
+The signed release APK is written to:
+
+```text
+app/build/outputs/apk/release/app-release.apk
+```
+
 ## Tests
 
 ```powershell
