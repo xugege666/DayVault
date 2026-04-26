@@ -1,8 +1,15 @@
 .gradle/
 .idea/
+.kotlin/
 build/
 local.properties
 captures/
 *.iml
 app/build/
 .tools/
+*.apk
+*.aab
+*.jks
+*.keystore
+*.log
+secrets.properties

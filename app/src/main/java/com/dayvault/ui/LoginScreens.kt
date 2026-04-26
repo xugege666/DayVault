@@ -13,12 +13,19 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Key
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.Security
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CheckboxDefaults
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
@@ -34,13 +41,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
+import com.dayvault.domain.PasswordPolicy
 import com.dayvault.repository.VaultRepository
 import com.dayvault.repository.VaultSession
 import kotlinx.coroutines.launch
@@ -60,115 +68,146 @@ fun LoginRoot(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(AuthBackground)
-            .padding(horizontal = 28.dp),
-        contentAlignment = Alignment.Center
+            .background(DayVaultColors.Background)
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = DayVaultLayout.ScreenPadding, vertical = 28.dp)
     ) {
         Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(bottom = 24.dp),
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(18.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            BrandMark()
-            Spacer(Modifier.height(18.dp))
-            Text(
-                text = if (registerMode) "创建本地账号" else "登录 DayVault",
-                color = Ink,
-                fontSize = 31.sp,
-                lineHeight = 36.sp,
-                fontWeight = FontWeight.ExtraBold,
-                textAlign = TextAlign.Center
-            )
-            Spacer(Modifier.height(34.dp))
-            AuthInput(
-                value = accountName,
-                onValueChange = { accountName = it },
-                label = "账号"
-            )
-            Spacer(Modifier.height(14.dp))
-            AuthInput(
-                value = password,
-                onValueChange = { password = it },
-                label = "密码",
-                isPassword = true
-            )
-            Spacer(Modifier.height(18.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Checkbox(
-                    checked = rememberLogin,
-                    onCheckedChange = { rememberLogin = it },
-                    colors = CheckboxDefaults.colors(
-                        checkedColor = Accent,
-                        uncheckedColor = Muted,
-                        checkmarkColor = Color.White
-                    )
-                )
-                Spacer(Modifier.width(4.dp))
-                Text(
-                    text = "记住密码，下次自动进入",
-                    color = Ink,
-                    fontSize = 18.sp,
-                    lineHeight = 24.sp
-                )
-            }
-            message?.let {
-                Spacer(Modifier.height(10.dp))
-                Text(
+            DayVaultSoftBand {
+                Row(
                     modifier = Modifier.fillMaxWidth(),
-                    text = it,
-                    color = ErrorRed,
-                    fontSize = 15.sp,
-                    textAlign = TextAlign.Center
-                )
-            }
-            Spacer(Modifier.height(24.dp))
-            Button(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(58.dp)
-                    .shadow(18.dp, RoundedCornerShape(32.dp), ambientColor = Accent.copy(alpha = 0.24f)),
-                shape = RoundedCornerShape(32.dp),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = Accent,
-                    contentColor = Color.White
-                ),
-                onClick = {
-                    scope.launch {
-                        message = null
-                        runCatching {
-                            if (registerMode) {
-                                repository.register(accountName, password.toCharArray(), rememberLogin)
-                            } else {
-                                repository.login(accountName, password.toCharArray(), rememberLogin)
-                            }
-                        }.onSuccess(onLoggedIn)
-                            .onFailure { message = it.message ?: "操作失败" }
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    BrandMark()
+                    Spacer(Modifier.width(14.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "DayVault",
+                            color = Color.White,
+                            style = MaterialTheme.typography.headlineSmall,
+                            fontWeight = FontWeight.ExtraBold
+                        )
+                        Text(
+                            text = "本地加密密码保险库",
+                            color = Color.White.copy(alpha = 0.76f),
+                            style = MaterialTheme.typography.bodyMedium
+                        )
                     }
                 }
-            ) {
-                Text(
-                    text = if (registerMode) "注册" else "登录",
-                    fontSize = 18.sp,
-                    fontWeight = FontWeight.Bold
-                )
-            }
-            Spacer(Modifier.height(18.dp))
-            TextButton(
-                onClick = {
-                    registerMode = !registerMode
-                    message = null
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    DayVaultPill(
+                        text = "离线保存",
+                        containerColor = Color.White.copy(alpha = 0.14f),
+                        contentColor = Color.White
+                    )
+                    DayVaultPill(
+                        text = "AES-256",
+                        containerColor = Color.White.copy(alpha = 0.14f),
+                        contentColor = Color.White
+                    )
                 }
+            }
+
+            DayVaultCard(
+                tonalElevation = 2.dp,
+                contentPadding = androidx.compose.foundation.layout.PaddingValues(20.dp)
             ) {
-                Text(
-                    text = if (registerMode) "已有账号，去登录" else "没有账号，创建本地账号",
-                    color = Accent,
-                    fontSize = 17.sp,
-                    fontWeight = FontWeight.SemiBold
+                DayVaultSectionTitle(
+                    title = if (registerMode) "创建本地账号" else "登录保险库",
+                    subtitle = if (registerMode) {
+                        "账号和密码只用于解锁本机加密数据。"
+                    } else {
+                        "输入本地账号密码，继续查看已保存内容。"
+                    }
                 )
+                AuthInput(
+                    value = accountName,
+                    onValueChange = { accountName = it },
+                    label = "账号",
+                    icon = Icons.Filled.Person
+                )
+                AuthInput(
+                    value = password,
+                    onValueChange = { password = PasswordPolicy.filterForInput(it) },
+                    label = "密码",
+                    icon = Icons.Filled.Key,
+                    isPassword = true
+                )
+                RememberLoginRow(
+                    checked = rememberLogin,
+                    onCheckedChange = { rememberLogin = it }
+                )
+                message?.let {
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = DayVaultLayout.ControlShape,
+                        color = DayVaultColors.DangerSoft
+                    ) {
+                        Text(
+                            modifier = Modifier.padding(12.dp),
+                            text = it,
+                            color = DayVaultColors.Danger,
+                            style = MaterialTheme.typography.bodyMedium,
+                            textAlign = TextAlign.Center
+                        )
+                    }
+                }
+                Button(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(54.dp)
+                        .shadow(
+                            elevation = 12.dp,
+                            shape = DayVaultLayout.ControlShape,
+                            ambientColor = DayVaultColors.Primary.copy(alpha = 0.18f)
+                        ),
+                    shape = DayVaultLayout.ControlShape,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = DayVaultColors.Primary,
+                        contentColor = Color.White
+                    ),
+                    onClick = {
+                        scope.launch {
+                            message = null
+                            runCatching {
+                                if (registerMode) {
+                                    repository.register(accountName, password.toCharArray(), rememberLogin)
+                                } else {
+                                    repository.login(accountName, password.toCharArray(), rememberLogin)
+                                }
+                            }.onSuccess(onLoggedIn)
+                                .onFailure { message = it.message ?: "操作失败" }
+                        }
+                    }
+                ) {
+                    Icon(
+                        imageVector = if (registerMode) Icons.Filled.Lock else Icons.Filled.Security,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = if (registerMode) "注册并进入" else "解锁进入",
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+                TextButton(
+                    modifier = Modifier.fillMaxWidth(),
+                    onClick = {
+                        registerMode = !registerMode
+                        message = null
+                    }
+                ) {
+                    Text(
+                        text = if (registerMode) "已有账号，去登录" else "没有账号，创建本地账号",
+                        color = DayVaultColors.Primary,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
             }
         }
     }
@@ -179,25 +218,49 @@ private fun BrandMark() {
     Surface(
         modifier = Modifier.size(58.dp),
         shape = CircleShape,
-        color = Color.White,
-        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.9f)),
-        shadowElevation = 10.dp
+        color = Color.White.copy(alpha = 0.16f),
+        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.24f))
     ) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(
-                    Brush.linearGradient(
-                        colors = listOf(Accent, Color(0xFF4B74E6))
-                    )
-                ),
-            contentAlignment = Alignment.Center
+        Box(contentAlignment = Alignment.Center) {
+            Icon(
+                imageVector = Icons.Filled.Lock,
+                contentDescription = null,
+                tint = Color.White,
+                modifier = Modifier.size(28.dp)
+            )
+        }
+    }
+}
+
+@Composable
+private fun RememberLoginRow(
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit
+) {
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = DayVaultLayout.ControlShape,
+        color = DayVaultColors.SurfaceSubtle,
+        border = BorderStroke(1.dp, DayVaultColors.Outline)
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
+            Checkbox(
+                checked = checked,
+                onCheckedChange = onCheckedChange,
+                colors = CheckboxDefaults.colors(
+                    checkedColor = DayVaultColors.Primary,
+                    uncheckedColor = DayVaultColors.Muted,
+                    checkmarkColor = Color.White
+                )
+            )
+            Spacer(Modifier.width(4.dp))
             Text(
-                text = "D",
-                color = Color.White,
-                fontWeight = FontWeight.Black,
-                fontSize = 28.sp
+                text = "记住密码，下次自动进入",
+                color = DayVaultColors.Ink,
+                style = MaterialTheme.typography.bodyMedium
             )
         }
     }
@@ -208,39 +271,34 @@ private fun AuthInput(
     value: String,
     onValueChange: (String) -> Unit,
     label: String,
+    icon: ImageVector,
     isPassword: Boolean = false
 ) {
     OutlinedTextField(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(62.dp),
+        modifier = Modifier.fillMaxWidth(),
         value = value,
         onValueChange = onValueChange,
-        placeholder = {
-            Text(
-                text = label,
-                color = Muted,
-                fontSize = 16.sp
+        label = { Text(label) },
+        singleLine = true,
+        leadingIcon = {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = DayVaultColors.Muted
             )
         },
-        singleLine = !isPassword,
-        visualTransformation = if (isPassword) PasswordVisualTransformation() else androidx.compose.ui.text.input.VisualTransformation.None,
-        shape = RoundedCornerShape(8.dp),
+        visualTransformation = if (isPassword) PasswordVisualTransformation() else VisualTransformation.None,
+        shape = DayVaultLayout.ControlShape,
         colors = OutlinedTextFieldDefaults.colors(
-            focusedContainerColor = Field,
-            unfocusedContainerColor = Field,
-            focusedBorderColor = Color.Transparent,
-            unfocusedBorderColor = Color.Transparent,
-            cursorColor = Accent,
-            focusedTextColor = Ink,
-            unfocusedTextColor = Ink
+            focusedContainerColor = DayVaultColors.SurfaceSubtle,
+            unfocusedContainerColor = DayVaultColors.SurfaceSubtle,
+            focusedBorderColor = DayVaultColors.Primary,
+            unfocusedBorderColor = DayVaultColors.Outline,
+            cursorColor = DayVaultColors.Primary,
+            focusedTextColor = DayVaultColors.Ink,
+            unfocusedTextColor = DayVaultColors.Ink,
+            focusedLabelColor = DayVaultColors.Primary,
+            unfocusedLabelColor = DayVaultColors.Muted
         )
     )
 }
-
-private val AuthBackground = Color(0xFFEFF3F6)
-private val Field = Color(0xFFF8FAFC)
-private val Ink = Color(0xFF1B2027)
-private val Muted = Color(0xFF7E8791)
-private val Accent = Color(0xFF4D70E8)
-private val ErrorRed = Color(0xFFC43B2F)

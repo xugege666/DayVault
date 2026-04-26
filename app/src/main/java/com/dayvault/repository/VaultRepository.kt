@@ -10,6 +10,7 @@ import com.dayvault.data.RecordEntity
 import com.dayvault.data.SecretEntity
 import com.dayvault.data.VaultDao
 import com.dayvault.domain.MergeEngine
+import com.dayvault.domain.PasswordPolicy
 import com.dayvault.domain.SecretKind
 import com.dayvault.domain.VaultRecord
 import com.dayvault.domain.VaultSecret
@@ -20,6 +21,7 @@ import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import java.io.File
+import java.security.GeneralSecurityException
 import java.time.Instant
 import java.util.Base64
 import java.util.UUID
@@ -88,7 +90,7 @@ class VaultRepository(
         withContext(Dispatchers.IO) {
             val trimmedAccount = accountName.trim()
             require(trimmedAccount.isNotEmpty()) { "账号不能为空" }
-            require(password.isNotEmpty()) { "密码不能为空" }
+            PasswordPolicy.requireValid(password)
             require(dao.accountByName(trimmedAccount) == null) { "账号已存在" }
 
             val accountId = newId()
@@ -120,13 +122,18 @@ class VaultRepository(
     suspend fun login(accountName: String, password: CharArray, remember: Boolean): VaultSession =
         withContext(Dispatchers.IO) {
             val trimmedAccount = accountName.trim()
-            val account = dao.accountByName(trimmedAccount) ?: error("账号不存在")
+            PasswordPolicy.requireValid(password)
+            val account = dao.accountByName(trimmedAccount) ?: throw authError()
             val loginKey = crypto.deriveKey(password, account.salt, trimmedAccount).bytes
-            val vaultKey = crypto.decryptAesGcm(
-                key = loginKey,
-                encryptedPayload = EncryptedPayload(account.vaultKeyNonce, account.encryptedVaultKey),
-                aad = aad("vault-key", account.id, trimmedAccount)
-            )
+            val vaultKey = try {
+                crypto.decryptAesGcm(
+                    key = loginKey,
+                    encryptedPayload = EncryptedPayload(account.vaultKeyNonce, account.encryptedVaultKey),
+                    aad = aad("vault-key", account.id, trimmedAccount)
+                )
+            } catch (error: GeneralSecurityException) {
+                throw authError(error)
+            }
             val session = VaultSession(account.id, account.name, vaultKey)
             saveRememberedLoginIfRequested(session, remember)
             session
@@ -241,21 +248,22 @@ class VaultRepository(
         rememberedLogin.clear()
     }
 
-    suspend fun exportVault(session: VaultSession, accountName: String, password: CharArray): ByteArray =
+    suspend fun exportVault(session: VaultSession, exportPassword: CharArray, hint: String): ByteArray =
         withContext(Dispatchers.IO) {
-            require(accountName.trim() == session.accountName) { "导出账号和当前账号不一致" }
-            login(accountName, password, remember = false)
+            PasswordPolicy.requireValid(exportPassword)
             val payload = ExportPayload(
+                sourceAccountName = session.accountName,
                 records = loadDomainRecords(session).map { it.toExportRecord() },
                 exportedAt = now()
             )
             val payloadBytes = json.encodeToString(payload).toByteArray()
             val salt = crypto.randomBytes(16)
-            val exportKey = crypto.deriveKey(password, salt, accountName.trim()).bytes
-            val encrypted = crypto.encryptAesGcm(exportKey, payloadBytes, aad("dayvault-export-v1", accountName.trim()))
+            val exportKey = crypto.deriveKey(exportPassword, salt, EXPORT_V2_KEY_CONTEXT).bytes
+            val encrypted = crypto.encryptAesGcm(exportKey, payloadBytes, aad(EXPORT_V2_AAD))
             json.encodeToString(
                 ExportEnvelope(
-                    version = 1,
+                    version = 2,
+                    hint = hint.trim(),
                     salt = b64(salt),
                     nonce = b64(encrypted.nonce),
                     ciphertext = b64(encrypted.ciphertext)
@@ -263,11 +271,45 @@ class VaultRepository(
             ).toByteArray()
         }
 
-    suspend fun writeExportToUri(session: VaultSession, accountName: String, password: CharArray, uri: Uri) =
+    suspend fun exportVault(session: VaultSession, accountName: String, password: CharArray): ByteArray =
+        exportVault(session, password, hint = "")
+
+    suspend fun writeExportToUri(session: VaultSession, exportPassword: CharArray, hint: String, uri: Uri) =
         withContext(Dispatchers.IO) {
-            val bytes = exportVault(session, accountName, password)
+            val bytes = exportVault(session, exportPassword, hint)
             requireContext().contentResolver.openOutputStream(uri)?.use { it.write(bytes) }
                 ?: error("无法写入导出文件")
+        }
+
+    suspend fun writeExportToUri(session: VaultSession, accountName: String, password: CharArray, uri: Uri) =
+        writeExportToUri(session, password, hint = "", uri)
+
+    fun exportHint(envelopeBytes: ByteArray): String? {
+        val envelope = json.decodeFromString<ExportEnvelope>(envelopeBytes.decodeToString())
+        return envelope.hint.takeIf { it.isNotBlank() }
+    }
+
+    suspend fun importVault(session: VaultSession, exportPassword: CharArray, uri: Uri): VaultSession =
+        withContext(Dispatchers.IO) {
+            val envelopeBytes = requireContext().contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                ?: error("无法读取导入文件")
+            importVault(session, exportPassword, envelopeBytes)
+        }
+
+    suspend fun importVault(session: VaultSession, exportPassword: CharArray, envelopeBytes: ByteArray): VaultSession =
+        withContext(Dispatchers.IO) {
+            PasswordPolicy.requireValid(exportPassword)
+            val envelope = json.decodeFromString<ExportEnvelope>(envelopeBytes.decodeToString())
+            val payload = decryptExportPayload(
+                envelope = envelope,
+                exportPassword = exportPassword,
+                legacyAccountName = session.accountName
+            )
+            val currentRecords = loadDomainRecords(session)
+            val incomingRecords = payload.records.map { it.toVaultRecord(session.vaultKey) }
+            val merged = MergeEngine.merge(currentRecords, incomingRecords)
+            replaceVault(session, merged)
+            session
         }
 
     suspend fun importVault(accountName: String, password: CharArray, uri: Uri): VaultSession =
@@ -280,17 +322,13 @@ class VaultRepository(
     suspend fun importVault(accountName: String, password: CharArray, envelopeBytes: ByteArray): VaultSession =
         withContext(Dispatchers.IO) {
             val trimmedAccount = accountName.trim()
+            PasswordPolicy.requireValid(password)
             val envelope = json.decodeFromString<ExportEnvelope>(envelopeBytes.decodeToString())
-            require(envelope.version == 1) { "不支持的导出文件版本" }
-
-            val salt = unb64(envelope.salt)
-            val exportKey = crypto.deriveKey(password, salt, trimmedAccount).bytes
-            val decryptedPayload = crypto.decryptAesGcm(
-                exportKey,
-                EncryptedPayload(unb64(envelope.nonce), unb64(envelope.ciphertext)),
-                aad("dayvault-export-v1", trimmedAccount)
+            val payload = decryptExportPayload(
+                envelope = envelope,
+                exportPassword = password,
+                legacyAccountName = trimmedAccount
             )
-            val payload = json.decodeFromString<ExportPayload>(decryptedPayload.decodeToString())
             val session = if (dao.accountByName(trimmedAccount) == null) {
                 register(trimmedAccount, password, remember = false)
             } else {
@@ -305,8 +343,8 @@ class VaultRepository(
         }
 
     private suspend fun replaceVault(session: VaultSession, records: List<VaultRecord>) {
-        dao.secretsForAccount(session.accountId).forEach { blobFile(it.accountId, it.blobName).delete() }
-        accountBlobDir(session.accountId).deleteRecursively()
+        dao.secretsForAccount(session.accountId).forEach { blobFileOrNull(it.accountId, it.blobName)?.delete() }
+        accountBlobDirOrNull(session.accountId)?.deleteRecursively()
         dao.deleteSecretsForAccount(session.accountId)
         dao.deleteRecordsForAccount(session.accountId)
         records.forEach { writeDomainRecord(session, it) }
@@ -440,6 +478,41 @@ class VaultRepository(
     private fun decryptString(key: ByteArray, nonce: ByteArray, ciphertext: ByteArray, aad: ByteArray): String =
         crypto.decryptAesGcm(key, EncryptedPayload(nonce, ciphertext), aad).decodeToString()
 
+    private fun authError(cause: Throwable? = null): IllegalArgumentException =
+        IllegalArgumentException("账号或密码错误", cause)
+
+    private fun importPasswordError(cause: Throwable? = null): IllegalArgumentException =
+        IllegalArgumentException("导入密码错误", cause)
+
+    private fun decryptExportPayload(
+        envelope: ExportEnvelope,
+        exportPassword: CharArray,
+        legacyAccountName: String
+    ): ExportPayload {
+        val salt = unb64(envelope.salt)
+        val keyContext = when (envelope.version) {
+            1 -> legacyAccountName
+            2 -> EXPORT_V2_KEY_CONTEXT
+            else -> error("不支持的导出文件版本")
+        }
+        val payloadAad = when (envelope.version) {
+            1 -> aad("dayvault-export-v1", legacyAccountName)
+            2 -> aad(EXPORT_V2_AAD)
+            else -> error("不支持的导出文件版本")
+        }
+        val exportKey = crypto.deriveKey(exportPassword, salt, keyContext).bytes
+        val decryptedPayload = try {
+            crypto.decryptAesGcm(
+                exportKey,
+                EncryptedPayload(unb64(envelope.nonce), unb64(envelope.ciphertext)),
+                payloadAad
+            )
+        } catch (error: GeneralSecurityException) {
+            throw importPasswordError(error)
+        }
+        return json.decodeFromString(decryptedPayload.decodeToString())
+    }
+
     private fun contentHash(key: ByteArray, bytes: ByteArray): String = b64(crypto.hmacSha256(key, bytes))
 
     private suspend fun saveRememberedLoginIfRequested(session: VaultSession, remember: Boolean) {
@@ -453,7 +526,13 @@ class VaultRepository(
 
     private fun accountBlobDir(accountId: String): File = File(requireContext().filesDir, "vault_blobs/$accountId")
 
+    private fun accountBlobDirOrNull(accountId: String): File? =
+        context?.let { File(it.filesDir, "vault_blobs/$accountId") }
+
     private fun blobFile(accountId: String, blobName: String): File = File(accountBlobDir(accountId), blobName)
+
+    private fun blobFileOrNull(accountId: String, blobName: String): File? =
+        accountBlobDirOrNull(accountId)?.let { File(it, blobName) }
 
     private fun aad(vararg parts: String): ByteArray = parts.joinToString(":").toByteArray()
 
@@ -522,6 +601,8 @@ class VaultRepository(
     }
 
     private companion object {
+        const val EXPORT_V2_KEY_CONTEXT = "dayvault-export-v2"
+        const val EXPORT_V2_AAD = "dayvault-export-v2"
         val encoder: Base64.Encoder = Base64.getEncoder()
         val decoder: Base64.Decoder = Base64.getDecoder()
         val json: Json = Json {
@@ -534,6 +615,7 @@ class VaultRepository(
 @Serializable
 private data class ExportEnvelope(
     val version: Int,
+    val hint: String = "",
     val salt: String,
     val nonce: String,
     val ciphertext: String
@@ -541,6 +623,7 @@ private data class ExportEnvelope(
 
 @Serializable
 private data class ExportPayload(
+    val sourceAccountName: String = "",
     val records: List<ExportRecord>,
     val exportedAt: Long
 )
