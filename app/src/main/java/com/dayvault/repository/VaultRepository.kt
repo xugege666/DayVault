@@ -4,7 +4,7 @@ import android.content.Context
 import android.net.Uri
 import com.dayvault.crypto.CryptoEngine
 import com.dayvault.crypto.EncryptedPayload
-import com.dayvault.crypto.KeystoreRememberedLogin
+import com.dayvault.crypto.RememberedLoginStore
 import com.dayvault.data.AccountEntity
 import com.dayvault.data.RecordEntity
 import com.dayvault.data.SecretEntity
@@ -79,10 +79,10 @@ data class RecordDetail(
 )
 
 class VaultRepository(
-    private val context: Context,
+    private val context: Context?,
     private val dao: VaultDao,
     private val crypto: CryptoEngine,
-    private val rememberedLogin: KeystoreRememberedLogin
+    private val rememberedLogin: RememberedLoginStore
 ) {
     suspend fun register(accountName: String, password: CharArray, remember: Boolean): VaultSession =
         withContext(Dispatchers.IO) {
@@ -113,7 +113,7 @@ class VaultRepository(
                 )
             )
             val session = VaultSession(accountId, trimmedAccount, vaultKey)
-            if (remember) rememberedLogin.save(trimmedAccount, vaultKey)
+            saveRememberedLoginIfRequested(session, remember)
             session
         }
 
@@ -128,12 +128,12 @@ class VaultRepository(
                 aad = aad("vault-key", account.id, trimmedAccount)
             )
             val session = VaultSession(account.id, account.name, vaultKey)
-            if (remember) rememberedLogin.save(account.name, vaultKey)
+            saveRememberedLoginIfRequested(session, remember)
             session
         }
 
     suspend fun tryRememberedLogin(): VaultSession? = withContext(Dispatchers.IO) {
-        val remembered = rememberedLogin.load() ?: return@withContext null
+        val remembered = runCatching { rememberedLogin.load() }.getOrNull() ?: return@withContext null
         val account = dao.accountByName(remembered.accountName)
         if (account == null) {
             rememberedLogin.clear()
@@ -266,13 +266,13 @@ class VaultRepository(
     suspend fun writeExportToUri(session: VaultSession, accountName: String, password: CharArray, uri: Uri) =
         withContext(Dispatchers.IO) {
             val bytes = exportVault(session, accountName, password)
-            context.contentResolver.openOutputStream(uri)?.use { it.write(bytes) }
+            requireContext().contentResolver.openOutputStream(uri)?.use { it.write(bytes) }
                 ?: error("无法写入导出文件")
         }
 
     suspend fun importVault(accountName: String, password: CharArray, uri: Uri): VaultSession =
         withContext(Dispatchers.IO) {
-            val envelopeBytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+            val envelopeBytes = requireContext().contentResolver.openInputStream(uri)?.use { it.readBytes() }
                 ?: error("无法读取导入文件")
             importVault(accountName, password, envelopeBytes)
         }
@@ -442,7 +442,16 @@ class VaultRepository(
 
     private fun contentHash(key: ByteArray, bytes: ByteArray): String = b64(crypto.hmacSha256(key, bytes))
 
-    private fun accountBlobDir(accountId: String): File = File(context.filesDir, "vault_blobs/$accountId")
+    private suspend fun saveRememberedLoginIfRequested(session: VaultSession, remember: Boolean) {
+        if (!remember) return
+        runCatching {
+            rememberedLogin.save(session.accountName, session.vaultKey)
+        }
+    }
+
+    private fun requireContext(): Context = context ?: error("此操作需要 Android Context")
+
+    private fun accountBlobDir(accountId: String): File = File(requireContext().filesDir, "vault_blobs/$accountId")
 
     private fun blobFile(accountId: String, blobName: String): File = File(accountBlobDir(accountId), blobName)
 

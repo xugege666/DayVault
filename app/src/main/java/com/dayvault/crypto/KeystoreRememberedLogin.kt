@@ -1,7 +1,6 @@
 package com.dayvault.crypto
 
 import android.content.Context
-import android.os.Build
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import androidx.datastore.preferences.core.edit
@@ -22,8 +21,23 @@ data class RememberedLogin(
     val vaultKey: ByteArray
 )
 
-class KeystoreRememberedLogin(private val context: Context) {
-    suspend fun save(accountName: String, vaultKey: ByteArray) {
+interface RememberedLoginStore {
+    suspend fun save(accountName: String, vaultKey: ByteArray)
+    suspend fun load(): RememberedLogin?
+    suspend fun clear()
+}
+
+class KeystoreRememberedLogin(private val context: Context) : RememberedLoginStore {
+    override suspend fun save(accountName: String, vaultKey: ByteArray) {
+        runCatching {
+            saveWithCurrentKey(accountName, vaultKey)
+        }.getOrElse {
+            deleteKey()
+            saveWithCurrentKey(accountName, vaultKey)
+        }
+    }
+
+    private suspend fun saveWithCurrentKey(accountName: String, vaultKey: ByteArray) {
         val cipher = Cipher.getInstance(TRANSFORMATION)
         cipher.init(Cipher.ENCRYPT_MODE, getOrCreateKey())
         val encrypted = cipher.doFinal(vaultKey)
@@ -35,7 +49,7 @@ class KeystoreRememberedLogin(private val context: Context) {
         }
     }
 
-    suspend fun load(): RememberedLogin? {
+    override suspend fun load(): RememberedLogin? {
         val prefs = context.rememberedLoginStore.data.first()
         val accountName = prefs[ACCOUNT_NAME] ?: return null
         val nonce = prefs[NONCE]?.let(decoder::decode) ?: return null
@@ -48,7 +62,7 @@ class KeystoreRememberedLogin(private val context: Context) {
         }.getOrNull()
     }
 
-    suspend fun clear() {
+    override suspend fun clear() {
         context.rememberedLoginStore.edit { it.clear() }
     }
 
@@ -67,17 +81,20 @@ class KeystoreRememberedLogin(private val context: Context) {
             .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
             .setRandomizedEncryptionRequired(true)
 
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            builder.setUnlockedDeviceRequired(true)
-        }
-
         keyGenerator.init(builder.build())
         return keyGenerator.generateKey()
     }
 
+    private fun deleteKey() {
+        val keyStore = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
+        if (keyStore.containsAlias(KEY_ALIAS)) {
+            keyStore.deleteEntry(KEY_ALIAS)
+        }
+    }
+
     private companion object {
         const val ANDROID_KEYSTORE = "AndroidKeyStore"
-        const val KEY_ALIAS = "dayvault.remembered.login"
+        const val KEY_ALIAS = "dayvault.remembered.login.v2"
         const val TRANSFORMATION = "AES/GCM/NoPadding"
         const val GCM_TAG_BITS = 128
         val ACCOUNT_NAME = stringPreferencesKey("account_name")

@@ -1,0 +1,90 @@
+package com.dayvault.repository
+
+import com.dayvault.crypto.CryptoEngine
+import com.dayvault.crypto.RememberedLoginStore
+import com.dayvault.data.AccountEntity
+import com.dayvault.data.RecordEntity
+import com.dayvault.data.SecretEntity
+import com.dayvault.data.VaultDao
+import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertEquals
+import org.junit.Test
+
+class VaultRepositoryTest {
+    @Test
+    fun loginSucceedsWhenRememberedLoginSaveFails() = runTest {
+        val dao = FakeVaultDao()
+        val repository = VaultRepository(
+            context = null,
+            dao = dao,
+            crypto = CryptoEngine(),
+            rememberedLogin = FailingRememberedLoginStore()
+        )
+        repository.register("admin", "12345".toCharArray(), remember = false)
+
+        val session = repository.login("admin", "12345".toCharArray(), remember = true)
+
+        assertEquals("admin", session.accountName)
+    }
+}
+
+private class FailingRememberedLoginStore : RememberedLoginStore {
+    override suspend fun save(accountName: String, vaultKey: ByteArray) {
+        throw IllegalStateException("User not authenticated")
+    }
+
+    override suspend fun load() = null
+
+    override suspend fun clear() = Unit
+}
+
+private class FakeVaultDao : VaultDao {
+    private val accounts = linkedMapOf<String, AccountEntity>()
+
+    override suspend fun listAccounts(): List<AccountEntity> = accounts.values.toList()
+
+    override suspend fun accountByName(name: String): AccountEntity? = accounts.values.firstOrNull { it.name == name }
+
+    override suspend fun accountById(id: String): AccountEntity? = accounts[id]
+
+    override suspend fun insertAccount(account: AccountEntity) {
+        require(accounts.values.none { it.name == account.name }) { "duplicate" }
+        accounts[account.id] = account
+    }
+
+    override suspend fun updateAccount(account: AccountEntity) {
+        accounts[account.id] = account
+    }
+
+    override suspend fun deleteAccount(accountId: String) {
+        accounts.remove(accountId)
+    }
+
+    override suspend fun recordsForAccount(accountId: String): List<RecordEntity> = emptyList()
+
+    override suspend fun recordById(recordId: String): RecordEntity? = null
+
+    override suspend fun upsertRecord(record: RecordEntity) = Unit
+
+    override suspend fun deleteRecord(recordId: String) = Unit
+
+    override suspend fun deleteRecordsForAccount(accountId: String) = Unit
+
+    override suspend fun secretsForRecord(recordId: String): List<SecretEntity> = emptyList()
+
+    override suspend fun secretsForAccount(accountId: String): List<SecretEntity> = emptyList()
+
+    override suspend fun secretById(secretId: String): SecretEntity? = null
+
+    override suspend fun currentSecret(recordId: String): SecretEntity? = null
+
+    override suspend fun upsertSecret(secret: SecretEntity) = Unit
+
+    override suspend fun markSecretAsHistory(secretId: String, updatedAt: Long) = Unit
+
+    override suspend fun deleteSecret(secretId: String) = Unit
+
+    override suspend fun deleteSecretsForRecord(recordId: String) = Unit
+
+    override suspend fun deleteSecretsForAccount(accountId: String) = Unit
+}
